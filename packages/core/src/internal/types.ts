@@ -303,7 +303,7 @@ export type Chain = {
   reorgWindow: number;
   cacheRpcRequests: boolean;
   ethGetLogsBlockRange: number | undefined;
-  datalake?: { url: string; apiKey?: string };
+  datalake?: { url: string; apiKey?: string; maxConcurrentRequests?: number };
   viemChain: ViemChain | undefined;
 };
 

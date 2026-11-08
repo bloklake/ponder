@@ -12,6 +12,47 @@ import { Message, type Table, tableFromIPC } from "apache-arrow";
 export type DatalakeConfig = {
   url: string;
   apiKey?: string;
+  /** Requests in flight at once, shared by every chain using the same key. Default 4. */
+  maxConcurrentRequests?: number;
+};
+
+/** The server's default per-key in-flight limit (`429 too_many_in_flight` above it). */
+export const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
+
+type Limiter = { max: number; active: number; waiters: (() => void)[] };
+
+/**
+ * One limiter per API key (per URL without a key): the server counts a key's requests in
+ * flight across all of its chains, so every client using the key shares the slots.
+ */
+const limiters = new Map<string, Limiter>();
+
+const limiterFor = (config: DatalakeConfig, base: string): Limiter => {
+  const key = config.apiKey ? `key:${config.apiKey}` : `url:${base}`;
+  const max = Math.max(
+    1,
+    Math.floor(config.maxConcurrentRequests ?? DEFAULT_MAX_CONCURRENT_REQUESTS),
+  );
+  let limiter = limiters.get(key);
+  if (limiter === undefined) {
+    limiter = { max, active: 0, waiters: [] };
+    limiters.set(key, limiter);
+  } else {
+    limiter.max = Math.min(limiter.max, max);
+  }
+  return limiter;
+};
+
+const acquire = async (limiter: Limiter) => {
+  while (limiter.active >= limiter.max) {
+    await new Promise<void>((resolve) => limiter.waiters.push(resolve));
+  }
+  limiter.active++;
+};
+
+const release = (limiter: Limiter) => {
+  limiter.active--;
+  limiter.waiters.shift()?.();
 };
 
 export type DatalakeStatus = {
@@ -55,6 +96,8 @@ export class DatalakeError extends Error {
     public readonly retryable = false,
     /** The error envelope's `code` (`unknown_set`, `rate_limited`, …). */
     public readonly code?: string,
+    /** The response's `Retry-After`, in milliseconds. */
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
   }
@@ -124,6 +167,7 @@ export const createDatalakeClient = (
     "content-type": "application/json",
     ...(config.apiKey ? { "x-bl-api-key": config.apiKey } : {}),
   };
+  const limiter = limiterFor(config, base);
 
   const withRetries = async <T>(
     fn: (signal: AbortSignal) => Promise<T>,
@@ -131,13 +175,20 @@ export const createDatalakeClient = (
   ): Promise<T> => {
     const deadline = Date.now() + budgetMs;
     for (let attempt = 1; ; attempt++) {
+      let delayMs = 0;
+      // Note: The slot is held for the whole attempt, body included, and not while waiting
+      // to retry.
+      await acquire(limiter);
       try {
         return await fn(AbortSignal.timeout(REQUEST_TIMEOUT_MS));
       } catch (error) {
         // Note: Network errors, timeouts and truncated bodies are retried.
         const retryable =
           error instanceof DatalakeError ? error.retryable : true;
-        const delayMs = Math.min(MAX_RETRY_DELAY_MS, 125 * 2 ** (attempt - 1));
+        delayMs = Math.max(
+          Math.min(MAX_RETRY_DELAY_MS, 125 * 2 ** (attempt - 1)),
+          error instanceof DatalakeError ? (error.retryAfterMs ?? 0) : 0,
+        );
         if (retryable === false) throw error;
         if (Date.now() + delayMs > deadline) {
           if (attempt === 1) throw error;
@@ -151,8 +202,10 @@ export const createDatalakeClient = (
           );
         }
         onRetry?.({ error, attempt, delayMs });
-        await new Promise((r) => setTimeout(r, delayMs));
+      } finally {
+        release(limiter);
       }
+      await new Promise((r) => setTimeout(r, delayMs));
     }
   };
 
@@ -168,6 +221,15 @@ export const createDatalakeClient = (
         message = `${code ?? response.status}: ${body.error.message}`;
       }
     } catch {}
+    // Note: The key's in-flight limit can be lower than configured (another process using
+    // the key, or a smaller plan); the server names it, so stay under it from now on.
+    if (code === "too_many_in_flight") {
+      const limit = Number(/(\d+) requests of this key/.exec(message)?.[1]);
+      if (Number.isFinite(limit) && limit >= 1) {
+        limiter.max = Math.min(limiter.max, limit);
+      }
+    }
+    const retryAfter = Number(response.headers.get("retry-after"));
     return new DatalakeError(
       `Datalake request failed: ${message}`,
       response.status,
@@ -175,6 +237,9 @@ export const createDatalakeClient = (
         response.status === 429 ||
         response.status >= 500,
       code,
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? retryAfter * 1000
+        : undefined,
     );
   };
 

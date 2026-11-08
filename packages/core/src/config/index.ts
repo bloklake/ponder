@@ -129,6 +129,12 @@ type ChainConfig<chain> = {
     url: string;
     /** API key sent as `X-BL-Api-Key`. */
     apiKey?: string;
+    /**
+     * Datalake requests in flight at once, shared by every chain that uses the same API key
+     * (the server rejects more with `429 too_many_in_flight`). Default: 4, the server's
+     * default per-key limit; lowered automatically when the server reports a lower one.
+     */
+    maxConcurrentRequests?: number;
   };
 };
 
