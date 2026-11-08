@@ -7,6 +7,73 @@
 
 Ponder is an open-source TypeScript framework for EVM data indexing.
 
+## Bloklake fork
+
+This is [Bloklake](https://www.bloklake.com/indexers)'s fork of Ponder 0.18.2. It backfills
+historical blocks from the Bloklake API instead of paging through JSON-RPC: one request covers
+thousands of blocks for all of an app's filters and returns only the matching logs, with their
+transactions and block headers. Your indexing functions, schema and results are unchanged; the
+only change is a `datalake` entry on the chain:
+
+```ts
+// ponder.config.ts
+chains: {
+  mainnet: {
+    id: 1,
+    rpc: process.env.PONDER_RPC_URL_1,
+    datalake: {
+      url: "https://eth.api.bloklake.com", // https://rh.api.bloklake.com for Robinhood Chain
+      apiKey: process.env.BLOKLAKE_API_KEY,
+    },
+  },
+},
+```
+
+JSON-RPC is still used for blocks after the API's archive height, live indexing, call traces,
+native transfers and accounts whose address comes from a factory. A datalake request stays under
+the API key's in-flight limit (`maxConcurrentRequests`, default 4) and honours `Retry-After`.
+
+### Benchmark
+
+Stock Ponder 0.18.2 over JSON-RPC against this fork over the Bloklake API, on 8 apps (November
+2026). Same app, same block range, fresh database. Both produced identical tables (row counts and
+a content hash of every table match).
+
+| Workload | Blocks | Stock Ponder + JSON-RPC | This fork + Bloklake | Faster | Less data |
+|---|---|---|---|---|---|
+| USDC transfers | 7,000 | 221 s · 3.5 GB | 22 s · 154 MB | 10× | 23× |
+| USDT balances | 6,000 | 244 s · 3.2 GB | 36 s · 189 MB | 7× | 17× |
+| WETH balances + daily volume | 12,000 | 276 s · 5.9 GB | 28 s · 158 MB | 10× | 38× |
+| Every ERC-20 transfer | 500 | 77 s · 416 MB | 20 s · 91 MB | 4× | 5× |
+| Uniswap v4 (PoolManager) | 20,000 | 374 s · 9.7 GB | 38 s · 267 MB | 10× | 36× |
+| Aave v3 | 300,000 | 1,218 s · 57.9 GB | 36 s · 284 MB | 34× | 204× |
+| Lido stETH | 400,000 | 748 s · 32.4 GB | 21 s · 100 MB | 35× | 324× |
+| Every ERC-20 transfer (Robinhood Chain) | 150,000 | 644 s · 307 MB | 30 s · 227 MB | 22× | 1.4× |
+
+Setup: a 2-vCPU ARM server, each run capped at 1.5 CPUs and 2 GB of memory, Postgres 16 on the
+same machine. The JSON-RPC side used our own archive nodes (Reth, Nitro) with no rate limits, the
+best case for RPC; the Bloklake side used the production API with an ordinary key. "Data" is the
+bytes the machine received during the run. One run per configuration, so treat the numbers as
+indicative.
+
+### Build and use
+
+```bash
+git clone https://github.com/bloklake/ponder
+cd ponder && pnpm install
+cd packages/core && pnpm build && pnpm pack   # ponder-0.18.2.tgz
+
+# in your Ponder app, in place of the npm package:
+npm install /path/to/ponder/packages/core/ponder-0.18.2.tgz
+```
+
+You need a Bloklake API key: [get one in the dashboard](https://dashboard.bloklake.com). Upstream
+Ponder is MIT; Bloklake's changes are under the Elastic License 2.0 (see [LICENSING.md](LICENSING.md)):
+you may run and modify them, including commercially, for your own indexers, but not offer them
+as a hosted indexing service. [UPSTREAM.md](UPSTREAM.md) says how the fork tracks upstream.
+
+The rest of this README is upstream's.
+
 ## Documentation
 
 Visit [ponder.sh](https://ponder.sh) for documentation, guides, and the API reference.
