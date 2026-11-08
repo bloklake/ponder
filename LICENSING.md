@@ -9,7 +9,7 @@ Bloklake (the datalake historical source, throughput work in `packages/core`, an
 Copyright © 2026 Bloklake (bloklake.com).
 
 Every change Bloklake made to upstream Ponder (this repository's difference from upstream
-commit `58867c65`, ponder 0.18.2, at present) is licensed under
+commit `7d53829d`, ponder 0.18.6, at present) is licensed under
 the [Elastic License 2.0](LICENSE-ELASTIC) (SPDX: `Elastic-2.0`). That covers the new files and
 the changes to the modified files. This fork as a whole, as distributed by Bloklake (including
 the `ponder` package in `packages/core`, published as `@bloklake/ponder`), is made available
@@ -35,16 +35,18 @@ The code from upstream Ponder stays licensed under the [MIT license](LICENSE) an
 under those terms from the [upstream repository](https://github.com/ponder-sh/ponder). The
 Elastic License 2.0 does not restrict upstream code obtained from upstream. The packages
 Bloklake has not changed (`packages/client`, `packages/react`, `packages/utils`,
-`packages/create-ponder`, `packages/eslint-config-ponder`) are upstream code under MIT.
+`packages/create-ponder`) are upstream code under MIT.
 
 ## Files Bloklake added or modified
 
 As the Elastic License 2.0 requires, these are the files Bloklake changed relative to upstream
-`58867c65` (`A` = added, `M` = modified). Regenerate with
-`git diff --name-status 58867c65 HEAD`.
+`7d53829d` (`A` = added, `M` = modified). Regenerate with
+`git diff --name-status 7d53829d HEAD`.
 
 ```
 A  .github/workflows/turbo.yml
+A  LICENSE-ELASTIC
+A  LICENSING.md
 M  README.md
 A  UPSTREAM.md
 M  benchmark/.gitignore
@@ -172,12 +174,14 @@ A  benchmark/src/fault-proxy.ts
 A  benchmark/src/run.ts
 M  docs/pages/docs/api-reference/ponder/config.mdx
 M  docs/pages/docs/config/chains.mdx
+A  packages/core/LICENSE-ELASTIC
 M  packages/core/package.json
 A  packages/core/src/_test/datalake.ts
 M  packages/core/src/bin/commands/start.ts
 A  packages/core/src/bin/entry.ts
 M  packages/core/src/bin/ponder.ts
 M  packages/core/src/build/config.ts
+M  packages/core/src/build/pre.test.ts
 M  packages/core/src/config/index.ts
 M  packages/core/src/drizzle/text.ts
 M  packages/core/src/indexing-store/cache.ts
@@ -205,6 +209,7 @@ A  packages/core/src/sync-datalake/_test/datalake.arrow
 A  packages/core/src/sync-datalake/_test/empty.arrow
 A  packages/core/src/sync-datalake/_test/fixture.json
 A  packages/core/src/sync-datalake/_test/partly-empty.arrow
+A  packages/core/src/sync-datalake/client.test.ts
 A  packages/core/src/sync-datalake/client.ts
 A  packages/core/src/sync-datalake/convert.ts
 A  packages/core/src/sync-datalake/encode.ts

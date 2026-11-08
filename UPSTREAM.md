@@ -5,7 +5,7 @@ https://github.com/bloklake/ponder.
 
 - Upstream: https://github.com/ponder-sh/ponder, branch `main` (remote `origin`)
 - Fork: https://github.com/bloklake/ponder, branch `main` (remote `bloklake`)
-- Base: `58867c65` (ponder 0.18.2)
+- Base: `7d53829d` (ponder 0.18.6)
 
 ## Updating to a new upstream release
 
@@ -19,6 +19,15 @@ https://github.com/bloklake/ponder.
 
 Upstream tests need the anvil version upstream's CI pins (`main.yml`). Update the base commit
 above and in `LICENSING.md`, and regenerate the file list there.
+
+The 0.18.2 → 0.18.6 sync (`58867c65` → `7d53829d`, November 2026) was a plain merge with
+four conflicts: `formatEventData` in `sync-store/index.ts` (the fork moved the row conversion
+there, so upstream fee fixes for deposit and other transaction types were ported into it),
+`normalizeColumn` in `indexing-store/utils.ts` (upstream's `roundtrip` with the fork's bigint and
+identity fast paths inside it, after the JSON branch), tests added at the same place in
+`indexing/profile.test.ts` (both kept), and `pnpm-lock.yaml` (upstream's, then `pnpm install`). Upstream's new `buildPre() throws for an invalid ordering`
+test used an inline error snapshot that fails under `bun test` (Bun 1.4.2 and CI's 1.4.4); the
+fork checks the message with `toThrow` instead.
 
 The 0.17.10 → 0.18.2 port (`4a2c7717` → `58867c65`), for the next one: 0.18 moved the sync
 tables to `ponder_rpc_cache_1` (traces keyed by `traceAddress`, no `error` / `revertReason` /

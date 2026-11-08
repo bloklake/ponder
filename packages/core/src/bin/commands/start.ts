@@ -84,7 +84,6 @@ export async function start({
 
   const build = await createBuild({ common, cliOptions });
 
-  // biome-ignore lint/style/useConst: `database` is assigned in later startup branches.
   let database: Database | undefined;
 
   const namespaceResult = build.namespaceCompile();

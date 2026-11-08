@@ -9,7 +9,7 @@ Ponder is an open-source TypeScript framework for EVM data indexing.
 
 ## Bloklake fork
 
-This is [Bloklake](https://www.bloklake.com/indexers)'s fork of Ponder 0.18.2. It backfills
+This is [Bloklake](https://www.bloklake.com/indexers)'s fork of Ponder 0.18.6. It backfills
 historical blocks from the Bloklake API instead of paging through JSON-RPC: one request covers
 thousands of blocks for all of an app's filters and returns only the matching logs, with their
 transactions and block headers. Your indexing functions, schema and results are unchanged; the
@@ -35,7 +35,7 @@ the API key's in-flight limit (`maxConcurrentRequests`, default 4) and honours `
 
 ### Benchmark
 
-Stock Ponder 0.18.2 over JSON-RPC against this fork over the Bloklake API, on 8 apps (November
+Stock Ponder 0.18.2 over JSON-RPC against this fork (then also on 0.18.2) over the Bloklake API, on 8 apps (November
 2026). Same app, same block range, fresh database. Both produced identical tables (row counts and
 a content hash of every table match).
 
@@ -61,10 +61,10 @@ indicative.
 ```bash
 git clone https://github.com/bloklake/ponder
 cd ponder && pnpm install
-cd packages/core && pnpm build && pnpm pack   # ponder-0.18.2.tgz
+cd packages/core && pnpm build && pnpm pack   # ponder-0.18.6.tgz
 
 # in your Ponder app, in place of the npm package:
-npm install /path/to/ponder/packages/core/ponder-0.18.2.tgz
+npm install /path/to/ponder/packages/core/ponder-0.18.6.tgz
 ```
 
 You need a Bloklake API key: [get one in the dashboard](https://dashboard.bloklake.com). Upstream
@@ -233,7 +233,6 @@ If you're interested in contributing to Ponder, please read the [contribution gu
 - [`@ponder/react`](https://www.npmjs.com/package/@ponder/react)
 - [`@ponder/utils`](https://www.npmjs.com/package/@ponder/utils)
 - [`create-ponder`](https://www.npmjs.com/package/create-ponder)
-- [`eslint-config-ponder`](https://www.npmjs.com/package/eslint-config-ponder)
 
 ## About
 

@@ -187,3 +187,18 @@ test("buildPre() database with postgres uses pool config", async () => {
     },
   });
 });
+
+test("buildPre() throws for an invalid ordering", () => {
+  const config = createConfig({
+    // @ts-expect-error
+    ordering: "",
+    chains: { mainnet: { id: 1, rpc: "https://rpc.com" } },
+    contracts: { a: { chain: "mainnet", abi: [] } },
+  });
+
+  // Note: `toThrow` with the message, not an inline snapshot: Bun formats error snapshots
+  // differently from Vitest (upstream's snapshot fails under `bun test`).
+  expect(() => buildPre({ config, options, logger })).toThrow(
+    "Invalid ordering: Expected 'omnichain', 'multichain', or 'experimental_isolated', got ''.",
+  );
+});
