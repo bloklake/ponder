@@ -1,4 +1,5 @@
 import { Message, type Table, tableFromIPC } from "apache-arrow";
+import { NonRetryableUserError } from "@/internal/errors.js";
 
 /**
  * Minimal client for the bloklake datalake query API (`POST /query`, `GET /status`).
@@ -104,6 +105,29 @@ export class DatalakeError extends Error {
 }
 
 /**
+ * The API key was refused (401 `missing_api_key`, `invalid_api_key`, `key_revoked`; 403
+ * `key_suspended`) or its project cannot pay for more data (402 `balance_exhausted`,
+ * `overage_limit_reached`). Retrying or restarting gives the same answer, so this stops
+ * indexing with the server's message (which links to the fix) instead of a restart loop.
+ */
+export class DatalakeAccessError extends NonRetryableUserError {
+  override name = "DatalakeAccessError";
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+  ) {
+    super(message);
+    Object.setPrototypeOf(this, DatalakeAccessError.prototype);
+  }
+}
+
+const isAccessError = (status: number, code: string | undefined) =>
+  status === 401 ||
+  status === 402 ||
+  (status === 403 && code !== "quota_exceeded");
+
+/**
  * Split concatenated Arrow IPC streams at their end-of-stream markers.
  *
  * Note: `RecordBatchReader.readAll` reads past the end of a stream that has no record
@@ -184,7 +208,9 @@ export const createDatalakeClient = (
       } catch (error) {
         // Note: Network errors, timeouts and truncated bodies are retried.
         const retryable =
-          error instanceof DatalakeError ? error.retryable : true;
+          error instanceof DatalakeError
+            ? error.retryable
+            : error instanceof NonRetryableUserError === false;
         delayMs = Math.max(
           Math.min(MAX_RETRY_DELAY_MS, 125 * 2 ** (attempt - 1)),
           error instanceof DatalakeError ? (error.retryAfterMs ?? 0) : 0,
@@ -229,6 +255,13 @@ export const createDatalakeClient = (
         limiter.max = Math.min(limiter.max, limit);
       }
     }
+    if (isAccessError(response.status, code)) {
+      return new DatalakeAccessError(
+        `Datalake at ${base} refused the request (${response.status} ${code ?? response.statusText}): ${message}. Check the chain's \`datalake.apiKey\`, or remove \`datalake\` to backfill from JSON-RPC.`,
+        response.status,
+        code,
+      );
+    }
     const retryAfter = Number(response.headers.get("retry-after"));
     return new DatalakeError(
       `Datalake request failed: ${message}`,
@@ -261,6 +294,20 @@ export const createDatalakeClient = (
     },
 
     /**
+     * Check the API key (`GET /v1/account`, not billed). Throws `DatalakeAccessError` when the
+     * key is refused or its project cannot pay; `false` when the server has no accounts
+     * (a self-hosted datalake without keys).
+     */
+    async checkAccess(budgetMs?: number): Promise<boolean> {
+      return withRetries(async (signal) => {
+        const response = await fetch(`${base}/v1/account`, { headers, signal });
+        if (response.status === 404 || response.status === 405) return false;
+        if (response.ok === false) throw await errorFrom(response);
+        return true;
+      }, budgetMs);
+    },
+
+    /**
      * Register a server-side value set (content-addressed and idempotent); `basedOn` is the
      * previous set when growing one.
      */
@@ -284,6 +331,25 @@ export const createDatalakeClient = (
         const body = (await response.json()) as { set_id: string };
         return body.set_id;
       });
+    },
+
+    /**
+     * Delete a set this client no longer uses (best effort: a set that is already gone, or a
+     * failure, is ignored; unused sets are swept by the server anyway).
+     */
+    async deleteSet(setId: string): Promise<void> {
+      try {
+        await withRetries(async (signal) => {
+          const response = await fetch(`${base}/v1/sets/${setId}`, {
+            method: "DELETE",
+            headers,
+            signal,
+          });
+          if (response.ok === false && response.status !== 404) {
+            throw await errorFrom(response);
+          }
+        }, 10_000);
+      } catch {}
     },
 
     /** One page of a query. */

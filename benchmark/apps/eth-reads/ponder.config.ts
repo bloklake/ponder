@@ -20,7 +20,12 @@ export default createConfig({
       id: 1,
       rpc: process.env.PONDER_RPC_URL_1!,
       ...(process.env.BENCH_DATALAKE_URL
-        ? { datalake: { url: process.env.BENCH_DATALAKE_URL } }
+        ? {
+            datalake: {
+              url: process.env.BENCH_DATALAKE_URL,
+              apiKey: process.env.BENCH_DATALAKE_KEY,
+            },
+          }
         : {}),
     },
   },

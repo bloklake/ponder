@@ -35,6 +35,32 @@ tables to `ponder_rpc_cache_1` (traces keyed by `traceAddress`, no `error` / `re
 `cacheRpcRequests: false` (the datalake range is read from the datalake there too), and dropped
 `.github/actions/setup`.
 
+## Tests the fork adds
+
+`CI=1 pnpm --filter ponder test` runs them with the upstream suite (anvil on the PATH, as
+upstream). Run it again with `DATABASE_URL` set to a Postgres server: pipelined commits and
+the rollback tests only run on Postgres.
+
+- `src/_test/datalake-server.ts`: a datalake for tests, served from anvil with the hosted
+  API's semantics (streams, `blocks` rules, `joinTransactions`, block intervals, pagination by
+  objects and block span, sets with their limits, the error envelope, API keys) and fault
+  injection (429/5xx, truncated bodies, a lagging replica, evicted sets, slow answers).
+  `sync-datalake/server.test.ts` checks it against the JSON-RPC path column for column.
+- `src/_test/e2e/datalake/`: an app with every source kind the datalake serves (contract logs
+  with and without argument filters, an overloaded event, a factory, accounts, blocks),
+  receipts, `readContract`, raw SQL and deletes. Each test runs it from the test datalake and
+  from JSON-RPC only and compares every table: handoff at the archive height, small pages,
+  transient faults, an unreachable datalake, a factory with more children than a set holds,
+  evicted sets, pipelined vs sequential commits, and stopping mid-backfill then resuming.
+- Unit tests: `sync-datalake/datalake.test.ts` (`getDatalake`, child discovery, access
+  errors), `sync-datalake/sets.test.ts` (child chunks), `runtime/pipeline.test.ts` (commit
+  pipeline), snapshot tests in `indexing-store/cache.test.ts`, batching and provider faults in
+  `rpc/batch.test.ts` and `rpc/provider.test.ts`.
+- Against the hosted API (local, not in CI): `benchmark/src/run.ts` with `eth-sources` /
+  `eth-sources-dl` (London and Dencun windows) and `eth-univ2` (every Uniswap v2 pair as a
+  factory child), once with `BENCH_DATALAKE_URL` + `BENCH_DATALAKE_KEY` and once without; the
+  table digests must match.
+
 ## Release checklist
 
 Developers keep `import ... from "ponder"`; only the dependency line and the config change.

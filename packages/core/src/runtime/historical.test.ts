@@ -315,6 +315,10 @@ test("getLocalInMemoryEventGenerator() reads blocks up to the datalake archive h
       if (url.endsWith("/status")) {
         return Response.json({ chain_id: chain.id, archive_height: 1 });
       }
+      // Note: A datalake without accounts.
+      if (url.endsWith("/v1/account")) {
+        return new Response(null, { status: 404 });
+      }
       const query = JSON.parse(String(init!.body));
       datalakeQueries.push({
         fromBlock: query.fromBlock,

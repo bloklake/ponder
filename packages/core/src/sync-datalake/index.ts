@@ -23,11 +23,12 @@ import {
   unionFilterIncludeTransactionReceipt,
 } from "@/runtime/filter.js";
 import type { ChildAddresses } from "@/runtime/index.js";
-import { formatEventData, isFilterInBlockRange } from "@/sync-store/index.js";
+import { formatEventData } from "@/sync-store/index.js";
 import { toLowerCase } from "@/utils/lowercase.js";
 import { startClock } from "@/utils/timer.js";
 import {
   createDatalakeClient,
+  DatalakeAccessError,
   type DatalakeClient,
   DatalakeError,
   type DatalakeRequest,
@@ -76,7 +77,12 @@ export const isDatalakeSupported = (filters: Filter[]): boolean =>
     }
   });
 
-const datalakes = new Map<string, Promise<Datalake | undefined>>();
+/**
+ * Per build: every caller of a run sees the same datalake (one archive height for child
+ * discovery, cached intervals and the event reader), and a new build (a `ponder dev` reload,
+ * which may add sources the datalake cannot serve or change the config) checks again.
+ */
+const datalakes = new WeakMap<Chain, Promise<Datalake | undefined>>();
 
 /**
  * The datalake of `chain` (status checked once per process), or `undefined` when the chain
@@ -95,10 +101,9 @@ export const getDatalake = ({
   filters: Filter[];
 }): Promise<Datalake | undefined> => {
   if (chain.datalake === undefined) return Promise.resolve(undefined);
-  const key = `${chain.id}:${chain.datalake.url}`;
-  if (datalakes.has(key) === false) {
+  if (datalakes.has(chain) === false) {
     datalakes.set(
-      key,
+      chain,
       (async () => {
         if (isDatalakeSupported(filters) === false) {
           common.logger.warn({
@@ -126,6 +131,22 @@ export const getDatalake = ({
         } catch (error) {
           // Note: Without the datalake every block is synced from JSON-RPC, as without the
           // config; blocks already indexed are not fetched again.
+          common.logger.warn({
+            msg: "Datalake is unreachable; using JSON-RPC",
+            chain: chain.name,
+            chain_id: chain.id,
+            url: chain.datalake!.url,
+            error: error as Error,
+          });
+          return undefined;
+        }
+        // Note: `/status` needs no key; a refused key (or a project that cannot pay) would
+        // otherwise fail the first query. A refused key stops indexing with the server's
+        // message; any other failure here is handled as an unreachable datalake.
+        try {
+          await client.checkAccess(STARTUP_RETRY_BUDGET_MS);
+        } catch (error) {
+          if (error instanceof DatalakeAccessError) throw error;
           common.logger.warn({
             msg: "Datalake is unreachable; using JSON-RPC",
             chain: chain.name,
@@ -169,7 +190,7 @@ export const getDatalake = ({
       })(),
     );
   }
-  return datalakes.get(key)!;
+  return datalakes.get(chain)!;
 };
 
 /**
@@ -246,38 +267,99 @@ export const getDatalakeChildAddresses = async ({
   return children;
 };
 
-/** Literal address lists up to this size; larger child sets go through `/v1/sets`. */
-const MAX_LITERAL_ADDRESSES = 1_000;
+/**
+ * How factory children are sent. Children past the last full chunk (fewer than
+ * `literalAddresses`) go as a literal `address` list; the rest as server-side sets of
+ * `literalAddresses · 2^k` addresses, at most `maxSetAddresses` each (the hosted API takes up
+ * to 100,000 values per set).
+ *
+ * The sets are aligned chunks of the children in discovery order, like the bits of a binary
+ * counter: when the children grow, only the chunks after the first changed one are new, so each
+ * child is uploaded a few times at most (not once per batch, as re-registering the whole set
+ * would), and a full `maxSetAddresses` chunk never changes again. Mutable for tests.
+ */
+export const datalakeSetLimits = {
+  literalAddresses: 1_000,
+  maxSetAddresses: 64_000,
+};
 
-/** Registered child-address sets per factory, reused while the set does not grow. */
+type ChildSet = { setId: string; key: string };
+
+/** Registered child-address chunks per datalake and factory, by chunk key. */
 const childSets = new WeakMap<
   Datalake,
-  Map<FactoryId, { size: number; setId: string }>
+  Map<FactoryId, Map<string, ChildSet>>
 >();
 
-const childAddressObject = async (
+/** `[start, size)` chunks covering `n` children: full chunks, then halving sizes. */
+export const childChunks = (
+  n: number,
+  { literalAddresses, maxSetAddresses } = datalakeSetLimits,
+) => {
+  const chunks: { start: number; size: number }[] = [];
+  let start = 0;
+  let size = literalAddresses;
+  while (size * 2 <= maxSetAddresses) size *= 2;
+  while (n - start >= literalAddresses) {
+    while (size > n - start) size /= 2;
+    chunks.push({ start, size });
+    start += size;
+  }
+  return { chunks, literalStart: start };
+};
+
+/**
+ * Filter-object address parts for a factory's children: `{ address }` and `{ addressSet }`
+ * entries, unioned by the caller with one filter object each. `undefined` when there are no
+ * children yet (an empty `address` would match every log).
+ */
+const childAddressObjects = async (
   datalake: Datalake,
   factory: Factory,
   children: Map<Address, number>,
-): Promise<{ address: Hex[] } | { addressSet: string } | undefined> => {
-  // Note: No children yet means no log can match; an empty `address` would match all.
+): Promise<({ address: Hex[] } | { addressSet: string })[] | undefined> => {
   if (children.size === 0) return undefined;
-  if (children.size <= MAX_LITERAL_ADDRESSES) {
-    return { address: Array.from(children.keys()) };
-  }
+  const list = Array.from(children.keys());
+  const { chunks, literalStart } = childChunks(list.length);
+
   if (childSets.has(datalake) === false) childSets.set(datalake, new Map());
-  const sets = childSets.get(datalake)!;
-  const previous = sets.get(factory.id);
-  if (previous !== undefined && previous.size === children.size) {
-    return { addressSet: previous.setId };
+  const byFactory = childSets.get(datalake)!;
+  if (byFactory.has(factory.id) === false) byFactory.set(factory.id, new Map());
+  const registered = byFactory.get(factory.id)!;
+
+  const objects: ({ address: Hex[] } | { addressSet: string })[] = [];
+  const used = new Set<string>();
+  for (const { start, size } of chunks) {
+    // Note: The first and last address are part of the key, so a chunk is never reused
+    // for other addresses.
+    const key = `${start}:${size}:${list[start]}:${list[start + size - 1]}`;
+    let set = registered.get(key);
+    if (set === undefined) {
+      const setId = await datalake.client.createSet(
+        "address",
+        list.slice(start, start + size),
+      );
+      set = { setId, key };
+      registered.set(key, set);
+    }
+    used.add(key);
+    objects.push({ addressSet: set.setId });
   }
-  const setId = await datalake.client.createSet(
-    "address",
-    Array.from(children.keys()),
-    previous?.setId,
-  );
-  sets.set(factory.id, { size: children.size, setId });
-  return { addressSet: setId };
+  if (literalStart < list.length) {
+    objects.push({ address: list.slice(literalStart) });
+  }
+
+  // Note: Chunks merged into a larger one are deleted, so they don't count toward the
+  // project's set quota; a request still using one gets `unknown_set` and is retried.
+  for (const [key, set] of registered) {
+    if (used.has(key)) continue;
+    registered.delete(key);
+    if (Array.from(registered.values()).some((s) => s.setId === set.setId)) {
+      continue;
+    }
+    datalake.client.deleteSet(set.setId);
+  }
+  return objects;
 };
 
 /** Datalakes already warned about fields their chain lacks. */
@@ -302,29 +384,28 @@ const warnUnavailableFields = (
 const values = (v: Hex | Hex[] | null | undefined): Hex[] | undefined =>
   v === null || v === undefined ? undefined : Array.isArray(v) ? v : [v];
 
-const logObject = async (
+/** The filter objects of a log filter: one, or one per child chunk of a factory. */
+const logObjects = async (
   datalake: Datalake,
   filter: LogFilter,
   childAddresses: ChildAddresses,
-) => {
-  const object: Record<string, Hex[] | string> = {};
+): Promise<Record<string, Hex[] | string>[]> => {
+  const topics: Record<string, Hex[]> = {};
+  for (const key of ["topic0", "topic1", "topic2", "topic3"] as const) {
+    const topic = values(filter[key]);
+    if (topic) topics[key] = topic;
+  }
   if (isAddressFactory(filter.address)) {
-    const children = await childAddressObject(
+    const children = await childAddressObjects(
       datalake,
       filter.address,
       childAddresses.get(filter.address.id) ?? new Map(),
     );
-    if (children === undefined) return undefined;
-    Object.assign(object, children);
-  } else {
-    const address = values(filter.address as Hex | Hex[] | undefined);
-    if (address) object.address = address;
+    if (children === undefined) return [];
+    return children.map((child) => ({ ...child, ...topics }));
   }
-  for (const key of ["topic0", "topic1", "topic2", "topic3"] as const) {
-    const topic = values(filter[key]);
-    if (topic) object[key] = topic;
-  }
-  return object;
+  const address = values(filter.address as Hex | Hex[] | undefined);
+  return [{ ...(address ? { address } : {}), ...topics }];
 };
 
 const transactionObject = (filter: TransactionFilter) => {
@@ -344,6 +425,30 @@ const selectKeys = (required: string[], include: string[]) =>
   Object.keys(fieldMap([...required, ...include]));
 
 /**
+ * The filters that apply at `fromBlock`, and the last block (at most `toBlock`) up to which
+ * that set does not change.
+ */
+export const filterSegment = (
+  filters: Filter[],
+  fromBlock: number,
+  toBlock: number,
+): { toBlock: number; activeFilters: Filter[] } => {
+  let end = toBlock;
+  const activeFilters: Filter[] = [];
+  for (const filter of filters) {
+    const start = filter.fromBlock ?? Number.NEGATIVE_INFINITY;
+    const stop = filter.toBlock ?? Number.POSITIVE_INFINITY;
+    if (start > fromBlock) {
+      end = Math.min(end, start - 1);
+    } else if (stop >= fromBlock) {
+      activeFilters.push(filter);
+      end = Math.min(end, stop);
+    }
+  }
+  return { toBlock: end, activeFilters };
+};
+
+/**
  * `syncStore.getEventData` for blocks up to the datalake's archive height: the same rows,
  * columns and post-processing, read from the datalake. At most about `limit` objects per
  * call; `cursor` is the last block fully returned.
@@ -353,7 +458,7 @@ const eventData = async ({
   datalake,
   filters,
   fromBlock,
-  toBlock,
+  toBlock: requestedToBlock,
   chainId,
   limit,
   childAddresses,
@@ -374,17 +479,23 @@ const eventData = async ({
   traces: InternalTrace[];
   cursor: number;
 }> => {
-  const activeFilters = filters.filter((filter) =>
-    isFilterInBlockRange({ filter, fromBlock, toBlock }),
+  // Note: One request covers blocks where the same filters apply: it ends before the next
+  // filter starts or after an active one ends. Otherwise a filter starting later (a contract
+  // with a later `startBlock`, or a factory's children, discovered from the factory's own
+  // start) would have its rows read, billed and dropped for every block before its start.
+  const { toBlock, activeFilters } = filterSegment(
+    filters,
+    fromBlock,
+    requestedToBlock,
   );
   const logFilters = activeFilters.filter(
     (f): f is LogFilter => f.type === "log",
   );
-  const logObjects = (
-    await Promise.all(
-      logFilters.map((f) => logObject(datalake, f, childAddresses)),
-    )
-  ).filter((o): o is Record<string, Hex[] | string> => o !== undefined);
+  // Note: Sequential, so concurrent filters on one factory register its chunks once.
+  const logObjectsList: Record<string, Hex[] | string>[] = [];
+  for (const f of logFilters) {
+    logObjectsList.push(...(await logObjects(datalake, f, childAddresses)));
+  }
   const transactionFilters = activeFilters.filter(
     (f): f is TransactionFilter => f.type === "transaction",
   );
@@ -446,15 +557,15 @@ const eventData = async ({
   // objects across its streams (blocks, transactions, logs), so allow `limit` per stream to
   // keep batches the same size.
   const requests: { request: DatalakeRequest; withReceipts: boolean }[] = [];
-  if (logObjects.length > 0 || transactionFilters.length > 0) {
+  if (logObjectsList.length > 0 || transactionFilters.length > 0) {
     requests.push({
       withReceipts,
       request: {
         fromBlock,
         toBlock,
-        maxObjects: limit * (logObjects.length > 0 ? 3 : 2),
-        ...(logObjects.length > 0
-          ? { logs: logObjects, joinTransactions: true }
+        maxObjects: limit * (logObjectsList.length > 0 ? 3 : 2),
+        ...(logObjectsList.length > 0
+          ? { logs: logObjectsList, joinTransactions: true }
           : {}),
         ...(transactionFilters.length > 0
           ? { transactions: transactionFilters.map(transactionObject) }
@@ -462,7 +573,7 @@ const eventData = async ({
         fields: {
           block: blockFields,
           transaction: transactionFields,
-          ...(logObjects.length > 0
+          ...(logObjectsList.length > 0
             ? { log: fieldMap(DATALAKE_LOG_FIELDS) }
             : {}),
         },
@@ -535,7 +646,7 @@ const eventData = async ({
     common,
     blocksRows,
     transactionsRows:
-      logObjects.length > 0 || transactionFilters.length > 0
+      logObjectsList.length > 0 || transactionFilters.length > 0
         ? transactionsRows
         : [],
     transactionReceiptsRows,

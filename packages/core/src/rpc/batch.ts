@@ -6,6 +6,8 @@ import type { RpcRequest } from "./http.js";
 export const BATCH_METHODS = new Set(["eth_call"]);
 /** Largest JSON-RPC batch sent. */
 export const MAX_BATCH_SIZE = 100;
+/** Batches answered with a server error in a row before an endpoint gets single requests. */
+export const MAX_BATCH_SERVER_ERRORS = 3;
 
 type Pending = {
   body: RpcRequest;
@@ -35,6 +37,8 @@ export const createBatcher = ({
   let pending: Pending[] = [];
   let scheduled = false;
   let supported: boolean | undefined;
+  /** Batches answered with a server error in a row. */
+  let serverErrors = 0;
 
   const single = (item: Pending) => {
     send(item.body).then(item.resolve, item.reject);
@@ -103,6 +107,17 @@ export const createBatcher = ({
       return;
     }
 
+    // Note: A server error (a 502 from a load balancer, a node restarting) says nothing
+    // about batch support: these calls go out singly this time and batching continues. Only
+    // an endpoint that answers batches with server errors repeatedly is sent single requests
+    // from then on.
+    if (response.status >= 500) {
+      serverErrors++;
+      if (serverErrors >= MAX_BATCH_SERVER_ERRORS) setSupported(false);
+      for (const item of items) single(item);
+      return;
+    }
+
     const responses = Array.isArray(data) ? data : undefined;
     // Note: A batch refused as a whole (an HTTP error, an error object instead of an array,
     // or every item refused with the same batch error) means no batch support.
@@ -122,6 +137,7 @@ export const createBatcher = ({
     }
 
     setSupported(true);
+    serverErrors = 0;
     const byId = new Map<number, any>();
     for (const r of responses) byId.set(Number(r?.id), r);
     for (const [id, item] of items.entries()) {

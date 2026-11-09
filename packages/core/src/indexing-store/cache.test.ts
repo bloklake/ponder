@@ -13,7 +13,10 @@ import { deployErc20, mintErc20 } from "@/_test/simulate.js";
 import { getErc20IndexingBuild, getSimulatedEvent } from "@/_test/utils.js";
 import { onchainEnum, onchainTable } from "@/drizzle/onchain.js";
 import { getEventCount } from "@/indexing/index.js";
-import type { RetryableError } from "@/internal/errors.js";
+import {
+  NonRetryableUserError,
+  type RetryableError,
+} from "@/internal/errors.js";
 import type { IndexingErrorHandler } from "@/internal/types.js";
 import { createIndexingCache, getCopyText } from "./cache.js";
 import { createIndexingStore } from "./index.js";
@@ -565,4 +568,200 @@ test("prefetch() evicts rows", async () => {
 
     expect(result).toBe(false);
   });
+});
+
+const setupPipelinedCache = async () => {
+  const schema = {
+    account: onchainTable("account", (p) => ({
+      address: p.hex().primaryKey(),
+      balance: p.bigint().notNull(),
+    })),
+  };
+  const { database } = await setupDatabaseServices({
+    schemaBuild: { schema },
+  });
+  const indexingCache = createIndexingCache({
+    common: context.common,
+    schemaBuild: { schema },
+    crashRecoveryCheckpoint: undefined,
+    eventCount: {},
+  });
+  const indexingStore = createIndexingStore({
+    common: context.common,
+    schemaBuild: { schema },
+    indexingCache,
+    indexingErrorHandler,
+  });
+  indexingCache.qb = database.userQB;
+  indexingStore.qb = database.userQB;
+  const dbRows = () =>
+    database.userQB.wrap((db) => db.select().from(schema.account));
+  return { schema, database, indexingCache, indexingStore, dbRows };
+};
+
+test("detach() moves the buffers into a snapshot that reads still see", async () => {
+  const { schema, database, indexingCache, indexingStore, dbRows } =
+    await setupPipelinedCache();
+
+  await indexingStore.db
+    .insert(schema.account)
+    .values({ address: zeroAddress, balance: 10n });
+  const snapshot = indexingCache.detach();
+
+  // Note: Batch N+1 runs before batch N's snapshot is flushed.
+  expect(
+    indexingCache.has({ table: schema.account, key: { address: zeroAddress } }),
+  ).toBe(true);
+  expect(
+    await indexingStore.db.find(schema.account, { address: zeroAddress }),
+  ).toMatchObject({ balance: 10n });
+  await indexingStore.db
+    .update(schema.account, { address: zeroAddress })
+    .set((row) => ({ balance: row.balance + 5n }));
+  await indexingStore.db
+    .insert(schema.account)
+    .values({ address: ALICE, balance: 1n });
+
+  await database.userQB.transaction(async (tx) => {
+    await indexingCache.flush({ snapshot, qb: tx });
+  });
+  expect(await dbRows()).toEqual([{ address: zeroAddress, balance: 10n }]);
+
+  // Note: The live buffers (batch N+1) are flushed after the snapshot.
+  indexingCache.release(snapshot);
+  await database.userQB.transaction(async (tx) => {
+    await indexingCache.flush({ qb: tx });
+  });
+  expect(
+    (await dbRows()).sort((a, b) => (a.address < b.address ? -1 : 1)),
+  ).toEqual([
+    { address: zeroAddress, balance: 15n },
+    { address: ALICE.toLowerCase(), balance: 1n },
+  ]);
+  expect(
+    await indexingStore.db.find(schema.account, { address: zeroAddress }),
+  ).toMatchObject({ balance: 15n });
+});
+
+// Note: Postgres only, as pipelining. On PGlite the COPY goes through the client, outside
+// the transaction, so a rolled back flush keeps its rows (upstream behavior).
+test.skipIf(!process.env.DATABASE_URL)(
+  "flush({ snapshot }) keeps the snapshot, so a rolled back commit can be flushed again",
+  async () => {
+    const { schema, database, indexingCache, indexingStore, dbRows } =
+      await setupPipelinedCache();
+
+    await indexingStore.db
+      .insert(schema.account)
+      .values({ address: zeroAddress, balance: 10n });
+    const snapshot = indexingCache.detach();
+
+    await expect(
+      database.userQB.transaction(async (tx) => {
+        await indexingCache.flush({ snapshot, qb: tx });
+        // Note: Any other error retries the whole transaction (flushing the snapshot again).
+        throw new NonRetryableUserError("checkpoint write failed");
+      }),
+    ).rejects.toThrow("checkpoint write failed");
+    expect(await dbRows()).toEqual([]);
+
+    await database.userQB.transaction(async (tx) => {
+      await indexingCache.flush({ snapshot, qb: tx });
+    });
+    expect(await dbRows()).toEqual([{ address: zeroAddress, balance: 10n }]);
+    indexingCache.release(snapshot);
+  },
+);
+
+test("snapshots: newer writes win over older snapshots", async () => {
+  const { schema, indexingCache, indexingStore } = await setupPipelinedCache();
+
+  await indexingStore.db
+    .insert(schema.account)
+    .values({ address: zeroAddress, balance: 1n });
+  const first = indexingCache.detach();
+  await indexingStore.db
+    .update(schema.account, { address: zeroAddress })
+    .set({ balance: 2n });
+  const second = indexingCache.detach();
+  await indexingStore.db
+    .update(schema.account, { address: zeroAddress })
+    .set({ balance: 3n });
+
+  expect(
+    await indexingStore.db.find(schema.account, { address: zeroAddress }),
+  ).toMatchObject({ balance: 3n });
+  indexingCache.clear();
+  // Note: Without the live buffers, the newest snapshot wins.
+  expect(
+    await indexingStore.db.find(schema.account, { address: zeroAddress }),
+  ).toMatchObject({ balance: 2n });
+  indexingCache.release(second);
+  expect(
+    await indexingStore.db.find(schema.account, { address: zeroAddress }),
+  ).toMatchObject({ balance: 1n });
+  indexingCache.release(first);
+});
+
+test("pipelined store: delete and raw SQL request the sequential path", async () => {
+  const { schema, database, indexingCache, indexingStore } =
+    await setupPipelinedCache();
+
+  indexingStore.isPipelined = true;
+  expect(indexingStore.isPipelineFallbackRequested).toBe(false);
+  await expect(
+    indexingStore.db.delete(schema.account, { address: zeroAddress }),
+  ).rejects.toThrow("pipelined batch");
+  expect(indexingStore.isPipelineFallbackRequested).toBe(true);
+
+  // Note: Setting the flag again resets the request.
+  indexingStore.isPipelined = true;
+  expect(indexingStore.isPipelineFallbackRequested).toBe(false);
+  await expect(
+    indexingStore.db.sql.select().from(schema.account),
+  ).rejects.toThrow("pipelined batch");
+  expect(indexingStore.isPipelineFallbackRequested).toBe(true);
+
+  // Note: Sequentially, both run (in the batch's transaction, as in the runtime).
+  indexingStore.isPipelined = false;
+  await database.userQB.transaction(async (tx) => {
+    indexingStore.qb = tx;
+    indexingCache.qb = tx;
+    await indexingStore.db.delete(schema.account, { address: zeroAddress });
+    expect(await indexingStore.db.sql.select().from(schema.account)).toEqual(
+      [],
+    );
+  });
+});
+
+test("a key of a detached snapshot inserted again fails, as on the sequential path", async () => {
+  const { schema, database, indexingCache, indexingStore } =
+    await setupPipelinedCache();
+
+  await indexingStore.db
+    .insert(schema.account)
+    .values({ address: zeroAddress, balance: 10n });
+  const snapshot = indexingCache.detach();
+
+  // Note: PGlite checks the insert against the cache; Postgres finds the duplicate when the
+  // batch is flushed (after the snapshot's commit). Either way the batch fails.
+  let failed = false;
+  try {
+    await indexingStore.db
+      .insert(schema.account)
+      .values({ address: zeroAddress, balance: 1n });
+  } catch {
+    failed = true;
+  }
+  await database.userQB.transaction(async (tx) => {
+    await indexingCache.flush({ snapshot, qb: tx });
+  });
+  indexingCache.release(snapshot);
+  if (failed === false) {
+    await expect(
+      database.userQB.transaction(async (tx) => {
+        await indexingCache.flush({ qb: tx });
+      }),
+    ).rejects.toThrow();
+  }
 });

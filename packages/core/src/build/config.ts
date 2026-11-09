@@ -518,8 +518,11 @@ export async function buildIndexingFunctions({
           (item): item is AbiEvent =>
             item.type === "event" && toEventSelector(item) === topic0,
         )!;
+        // Note: An overloaded event's indexing function is named by its full signature.
         const indexingFunction = indexingFunctions.find(
-          (f) => f.name === `${source.name}:${abiItem.name}`,
+          (f) =>
+            f.name ===
+            `${source.name}:${toSafeName({ abi: source.abi, item: abiItem })}`,
         );
 
         if (indexingFunction === undefined) {

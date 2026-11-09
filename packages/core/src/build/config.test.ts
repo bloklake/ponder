@@ -503,6 +503,47 @@ test("buildIndexingFunctions() validates event filter event name must be present
   );
 });
 
+test("buildIndexingFunctions() builds topics for a filter on an overloaded event", async () => {
+  const eventOverloaded = parseAbiItem(
+    "event Event1(bytes32 indexed arg, bytes32 indexed other)",
+  );
+  const config = createConfig({
+    chains: {
+      mainnet: { id: 1, rpc: `http://127.0.0.1:8545/${TEST_POOL_ID}` },
+    },
+    contracts: {
+      a: {
+        chain: "mainnet",
+        abi: [event1, eventOverloaded],
+        filter: {
+          event: "Event1(bytes32 indexed arg, bytes32 indexed other)",
+          args: { arg: bytes1 },
+        },
+        address: address1,
+      },
+    },
+  });
+
+  const configBuild = buildConfig({ common: context.common, config });
+  // Note: The indexing function of an overloaded event is named by its signature.
+  const { eventCallbacks } = await buildIndexingFunctions({
+    common: context.common,
+    config,
+    indexingFunctions: [
+      {
+        name: "a:Event1(bytes32 indexed arg, bytes32 indexed other)",
+        fn: () => {},
+      },
+    ],
+    configBuild,
+  });
+
+  expect(eventCallbacks).toHaveLength(1);
+  const filter = eventCallbacks[0]![0]!.filter as LogFilter;
+  expect(filter.topic0).toEqual(toEventSelector(eventOverloaded));
+  expect(filter.topic1).toEqual(bytes1);
+});
+
 test("buildIndexingFunctions() validates address empty string", async () => {
   const config = createConfig({
     chains: {
