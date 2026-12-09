@@ -9,7 +9,7 @@ Ponder is an open-source TypeScript framework for EVM data indexing.
 
 ## Bloklake fork
 
-This is [Bloklake](https://www.bloklake.com/indexers)'s fork of Ponder 0.18.6. It backfills
+This is [Bloklake](https://www.bloklake.com/indexers)'s fork of Ponder 0.18.9. It backfills
 historical blocks from the Bloklake API instead of paging through JSON-RPC: one request covers
 thousands of blocks for all of an app's filters and returns only the matching logs, with their
 transactions and block headers. Your indexing functions, schema and results are unchanged; the
@@ -61,10 +61,10 @@ indicative.
 ```bash
 git clone https://github.com/bloklake/ponder
 cd ponder && pnpm install
-cd packages/core && pnpm build && pnpm pack   # ponder-0.18.6.tgz
+cd packages/core && pnpm build && pnpm pack   # ponder-0.18.9.tgz
 
 # in your Ponder app, in place of the npm package:
-npm install /path/to/ponder/packages/core/ponder-0.18.6.tgz
+npm install /path/to/ponder/packages/core/ponder-0.18.9.tgz
 ```
 
 You need a Bloklake API key: [get one in the dashboard](https://dashboard.bloklake.com). Upstream

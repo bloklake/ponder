@@ -196,9 +196,7 @@ test("buildPre() throws for an invalid ordering", () => {
     contracts: { a: { chain: "mainnet", abi: [] } },
   });
 
-  // Note: `toThrow` with the message, not an inline snapshot: Bun formats error snapshots
-  // differently from Vitest (upstream's snapshot fails under `bun test`).
-  expect(() => buildPre({ config, options, logger })).toThrow(
+  expect(() => buildPre({ config, options, logger })).toThrowError(
     "Invalid ordering: Expected 'omnichain', 'multichain', or 'experimental_isolated', got ''.",
   );
 });

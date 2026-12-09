@@ -9,7 +9,7 @@ Bloklake (the datalake historical source, throughput work in `packages/core`, an
 Copyright © 2026 Bloklake (bloklake.com).
 
 Every change Bloklake made to upstream Ponder (this repository's difference from upstream
-commit `7d53829d`, ponder 0.18.6, at present) is licensed under
+commit `ed361ec6`, ponder 0.18.9, at present) is licensed under
 the [Elastic License 2.0](LICENSE-ELASTIC) (SPDX: `Elastic-2.0`). That covers the new files and
 the changes to the modified files. This fork as a whole, as distributed by Bloklake (including
 the `ponder` package in `packages/core`, published as `@bloklake/ponder`), is made available
@@ -40,8 +40,8 @@ Bloklake has not changed (`packages/client`, `packages/react`, `packages/utils`,
 ## Files Bloklake added or modified
 
 As the Elastic License 2.0 requires, these are the files Bloklake changed relative to upstream
-`7d53829d` (`A` = added, `M` = modified). Regenerate with
-`git diff --name-status 7d53829d HEAD`.
+`ed361ec6` (`A` = added, `M` = modified). Regenerate with
+`git diff --name-status ed361ec6 HEAD`.
 
 ```
 A  .github/workflows/turbo.yml
@@ -181,7 +181,6 @@ M  packages/core/src/bin/commands/start.ts
 A  packages/core/src/bin/entry.ts
 M  packages/core/src/bin/ponder.ts
 M  packages/core/src/build/config.ts
-M  packages/core/src/build/pre.test.ts
 M  packages/core/src/config/index.ts
 M  packages/core/src/drizzle/text.ts
 M  packages/core/src/indexing-store/cache.ts

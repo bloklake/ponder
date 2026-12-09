@@ -5,7 +5,7 @@ https://github.com/bloklake/ponder.
 
 - Upstream: https://github.com/ponder-sh/ponder, branch `main` (remote `origin`)
 - Fork: https://github.com/bloklake/ponder, branch `main` (remote `bloklake`)
-- Base: `7d53829d` (ponder 0.18.6)
+- Base: `ed361ec6` (ponder 0.18.9)
 
 ## Updating to a new upstream release
 
@@ -19,6 +19,13 @@ https://github.com/bloklake/ponder.
 
 Upstream tests need the anvil version upstream's CI pins (`main.yml`). Update the base commit
 above and in `LICENSING.md`, and regenerate the file list there.
+
+The 0.18.6 → 0.18.9 sync (`7d53829d` → `ed361ec6`, December 2026) had one conflict: upstream
+changed the `buildPre() throws for an invalid ordering` test to `toThrowError` (43ed38ce), the
+same fix the fork had; upstream's version was taken. Upstream's other changes (GraphQL fixes, the
+SQL client sandbox, `Key` declarations, and single-chain live indexing no longer keeping executed
+events in `runtime/realtime.ts`) touch no fork code: the fork's runtime changes are on the
+historical side.
 
 The 0.18.2 → 0.18.6 sync (`58867c65` → `7d53829d`, November 2026) was a plain merge with
 four conflicts: `formatEventData` in `sync-store/index.ts` (the fork moved the row conversion
