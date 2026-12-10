@@ -22,7 +22,9 @@ chains: {
     id: 1,
     rpc: process.env.PONDER_RPC_URL_1,
     datalake: {
-      url: "https://eth.api.bloklake.com", // https://rh.api.bloklake.com for Robinhood Chain
+      // Robinhood Chain (4663): https://rh.api.bloklake.com
+      // Elysium (99901): https://elysium.api.bloklake.com
+      url: "https://eth.api.bloklake.com",
       apiKey: process.env.BLOKLAKE_API_KEY,
     },
   },
@@ -61,6 +63,7 @@ indicative.
 ```bash
 git clone https://github.com/bloklake/ponder
 cd ponder && pnpm install
+pnpm --filter @ponder/utils build
 cd packages/core && pnpm build && pnpm pack   # ponder-0.18.9.tgz
 
 # in your Ponder app, in place of the npm package:
