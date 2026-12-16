@@ -9,7 +9,7 @@ Ponder is an open-source TypeScript framework for EVM data indexing.
 
 ## Bloklake fork
 
-This is [Bloklake](https://www.bloklake.com/indexers)'s fork of Ponder 0.18.9. It backfills
+This is [Bloklake](https://www.bloklake.com/indexers)'s fork of Ponder 0.18.10. It backfills
 historical blocks from the Bloklake API instead of paging through JSON-RPC: one request covers
 thousands of blocks for all of an app's filters and returns only the matching logs, with their
 transactions and block headers. Your indexing functions, schema and results are unchanged; the
@@ -60,14 +60,30 @@ indicative.
 
 ### Use the fork
 
-The fork isn't published to npm. You build it once into a package file (`ponder-0.18.9.tgz`) and
-install that file in your app in place of the `ponder` package from npm. Everything else in your
+The fork isn't published to npm. Each release on GitHub has a package file (`ponder-<version>.tgz`)
+that you install in your app in place of the `ponder` package from npm. Everything else in your
 app stays the same: `ponder dev`, `ponder start`, `ponder codegen` and the rest work as usual.
 
-You need Node.js 22.12 or later, pnpm (`corepack enable` gives you the version this repo pins)
-and a Bloklake API key: [get one in the dashboard](https://dashboard.bloklake.com).
+You need Node.js 22.12 or later and a Bloklake API key:
+[get one in the dashboard](https://dashboard.bloklake.com).
 
-**1. Build the package**
+**1. Install it in your app**
+
+```bash
+cd /path/to/your-ponder-app
+npm install https://github.com/bloklake/ponder/releases/download/v0.18.10-bloklake.1/ponder-0.18.10.tgz
+# or: pnpm add <same URL> / yarn add <same URL>
+```
+
+Your `package.json` now points at the release file instead of a version number. Starting a new
+app? Create it with `npm create ponder@latest` as usual, then run the install above. The fork's
+other dependencies, `@ponder/utils` included, still come from npm. The latest release is on the
+[releases page](https://github.com/bloklake/ponder/releases).
+
+<details>
+<summary>Or build the package yourself</summary>
+
+You also need pnpm (`corepack enable` gives you the version this repo pins).
 
 ```bash
 git clone https://github.com/bloklake/ponder
@@ -76,10 +92,8 @@ pnpm install
 pnpm --filter @ponder/utils build
 cd packages/core
 pnpm build
-pnpm pack        # writes packages/core/ponder-0.18.9.tgz
+pnpm pack        # writes packages/core/ponder-0.18.10.tgz
 ```
-
-**2. Install it in your app**
 
 Copy the file into your app and commit it, so CI, Docker builds and teammates get the same build
 without cloning this repo:
@@ -87,22 +101,13 @@ without cloning this repo:
 ```bash
 cd /path/to/your-ponder-app
 mkdir -p vendor
-cp /path/to/ponder/packages/core/ponder-0.18.9.tgz vendor/
-npm install ./vendor/ponder-0.18.9.tgz     # or: pnpm add ./vendor/… / yarn add ./vendor/…
+cp /path/to/ponder/packages/core/ponder-0.18.10.tgz vendor/
+npm install ./vendor/ponder-0.18.10.tgz     # package.json: "ponder": "file:./vendor/ponder-0.18.10.tgz"
 ```
 
-Your `package.json` now points at the file instead of a version number:
+</details>
 
-```json
-"dependencies": {
-  "ponder": "file:./vendor/ponder-0.18.9.tgz"
-}
-```
-
-Starting a new app? Create it with `npm create ponder@latest` as usual, then do step 2.
-The fork's other dependencies, `@ponder/utils` included, still come from npm.
-
-**3. Point a chain at the Bloklake API**
+**2. Point a chain at the Bloklake API**
 
 Add a `datalake` entry to each chain you want backfilled from Bloklake (see the config at the top
 of this section), and put the key in `.env.local`:
@@ -122,7 +127,7 @@ On a pay-as-you-go key, which allows one request in flight per chain, also set
 `maxConcurrentRequests: 1` in the `datalake` entry. Otherwise some requests are turned away and
 retried: harmless and not billed, but slower.
 
-**4. Check it's working**
+**3. Check it's working**
 
 Run `ponder dev` or `ponder start`. At the start of the backfill the log shows
 `Using datalake for backfill` for each chain that uses the API. Two warnings mean that chain is
@@ -134,9 +139,9 @@ backfilled over JSON-RPC instead. The app still indexes, only more slowly:
 
 A wrong or missing API key makes the first datalake request fail with a 401 error.
 
-**Updating:** pull this repo, repeat step 1, copy the new `.tgz` over the old one and run
-`npm install` again. The file name changes when the fork moves to a new upstream version, so
-update `package.json` to match.
+**Updating:** run the install command again with the newer release's URL from the
+[releases page](https://github.com/bloklake/ponder/releases). If you build it yourself, pull
+this repo, rebuild and replace the `.tgz` in `vendor/`.
 
 Upstream
 Ponder is MIT; Bloklake's changes are under the Elastic License 2.0 (see [LICENSING.md](LICENSING.md)):

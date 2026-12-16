@@ -5,7 +5,7 @@ https://github.com/bloklake/ponder.
 
 - Upstream: https://github.com/ponder-sh/ponder, branch `main` (remote `origin`)
 - Fork: https://github.com/bloklake/ponder, branch `main` (remote `bloklake`)
-- Base: `ed361ec6` (ponder 0.18.9)
+- Base: `0b7c7e54` (ponder 0.18.10)
 
 ## Updating to a new upstream release
 
@@ -19,6 +19,11 @@ https://github.com/bloklake/ponder.
 
 Upstream tests need the anvil version upstream's CI pins (`main.yml`). Update the base commit
 above and in `LICENSING.md`, and regenerate the file list there.
+
+The 0.18.9 → 0.18.10 sync (`ed361ec6` → `0b7c7e54`, December 2026) merged with no conflicts.
+Upstream's realtime fixes (heads behind the local tip, reorg counting, the `live_query_tables`
+temp table reused across blocks in `runtime/{isolated,multichain,omnichain}.ts`), the schema-lock
+fix and the zipper argument-limit fix touch no fork logic.
 
 The 0.18.6 → 0.18.9 sync (`7d53829d` → `ed361ec6`, December 2026) had one conflict: upstream
 changed the `buildPre() throws for an invalid ordering` test to `toThrowError` (43ed38ce), the
